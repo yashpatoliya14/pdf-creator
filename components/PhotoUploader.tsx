@@ -17,9 +17,10 @@ import { CSS } from '@dnd-kit/utilities';
 import Image from 'next/image';
 import { useRef, useState, useCallback } from 'react';
 import { Button } from '@/components/ui/button';
-import { FaUpload, FaTrash, FaGripVertical, FaFileWord, FaSpinner } from 'react-icons/fa';
+import { FaUpload, FaTrash, FaGripVertical, FaFileWord, FaSpinner, FaFilePdf } from 'react-icons/fa';
 import { compressImage } from '@/lib/compressImage';
 import { convertDocxClientSide } from '@/lib/docxParser';
+import { convertPdfClientSide } from '@/lib/pdfParser';
 
 export interface PhotoItem {
   id: string;
@@ -33,6 +34,7 @@ interface PhotoUploaderProps {
   onPhotoSelect: (id: string) => void;
   selectedPhotoId?: string;
   onWordImport?: (data: { html: string; images: { id: string; dataUrl: string }[]; fileName: string }) => void;
+  onPdfImport?: (data: { pages: { text: string; dataUrl: string }[]; fileName: string }) => void;
 }
 
 function SortablePhotoItem({
@@ -110,10 +112,13 @@ export function PhotoUploader({
   onPhotoSelect,
   selectedPhotoId,
   onWordImport,
+  onPdfImport,
 }: PhotoUploaderProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const wordInputRef = useRef<HTMLInputElement>(null);
+  const pdfInputRef = useRef<HTMLInputElement>(null);
   const [isImportingWord, setIsImportingWord] = useState(false);
+  const [isImportingPdf, setIsImportingPdf] = useState(false);
   const [isCompressing, setIsCompressing] = useState(false);
   const [compressCount, setCompressCount] = useState(0);
   const [compressProgress, setCompressProgress] = useState(0);
@@ -203,6 +208,26 @@ export function PhotoUploader({
     }
   };
 
+  const handlePdfFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (pdfInputRef.current) {
+      pdfInputRef.current.value = '';
+    }
+
+    setIsImportingPdf(true);
+    try {
+      const data = await convertPdfClientSide(file);
+      onPdfImport?.(data);
+    } catch (error) {
+      console.error('Error importing PDF file:', error);
+      alert(error instanceof Error ? error.message : 'Failed to import PDF file. Please try again.');
+    } finally {
+      setIsImportingPdf(false);
+    }
+  };
+
   // Drag-and-drop handlers for the upload zone
   const handleDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -225,7 +250,7 @@ export function PhotoUploader({
     if (files.length > 0) {
       // Check if any file is a .docx
       const docxFile = files.find(
-        (f) => f.name.endsWith('.docx') || f.name.endsWith('.doc')
+        (f) => f.name.toLowerCase().endsWith('.docx') || f.name.toLowerCase().endsWith('.doc')
       );
       if (docxFile && onWordImport) {
         setIsImportingWord(true);
@@ -238,13 +263,28 @@ export function PhotoUploader({
           .finally(() => setIsImportingWord(false));
       }
 
+      // Check if any file is a .pdf
+      const pdfFile = files.find(
+        (f) => f.name.toLowerCase().endsWith('.pdf')
+      );
+      if (pdfFile && onPdfImport) {
+        setIsImportingPdf(true);
+        convertPdfClientSide(pdfFile)
+          .then((data) => onPdfImport(data))
+          .catch((err) => {
+            console.error('Error importing PDF file:', err);
+            alert('Failed to import PDF file.');
+          })
+          .finally(() => setIsImportingPdf(false));
+      }
+
       // Process image files
       const imageFiles = files.filter((f) => f.type.startsWith('image/'));
       if (imageFiles.length > 0) {
         addPhotoFiles(imageFiles);
       }
     }
-  }, [addPhotoFiles, onWordImport]);
+  }, [addPhotoFiles, onWordImport, onPdfImport]);
 
   const handleDragEnd = (event: DragEndEvent) => {
     const { active, over } = event;
@@ -295,7 +335,7 @@ export function PhotoUploader({
           onClick={() => wordInputRef.current?.click()}
           variant="outline"
           className="w-full border-indigo-300 text-indigo-700 hover:bg-indigo-50 hover:border-indigo-400"
-          disabled={isImportingWord}
+          disabled={isImportingWord || isImportingPdf}
         >
           {isImportingWord ? (
             <FaSpinner className="mr-2 animate-spin" size={18} />
@@ -309,6 +349,27 @@ export function PhotoUploader({
           type="file"
           accept=".docx,.doc,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
           onChange={handleWordFileSelect}
+          className="hidden"
+        />
+
+        <Button
+          onClick={() => pdfInputRef.current?.click()}
+          variant="outline"
+          className="w-full border-red-300 text-red-700 hover:bg-red-50 hover:border-red-400"
+          disabled={isImportingWord || isImportingPdf}
+        >
+          {isImportingPdf ? (
+            <FaSpinner className="mr-2 animate-spin" size={18} />
+          ) : (
+            <FaFilePdf className="mr-2" size={18} />
+          )}
+          {isImportingPdf ? 'Importing...' : 'Import PDF File'}
+        </Button>
+        <input
+          ref={pdfInputRef}
+          type="file"
+          accept=".pdf,application/pdf"
+          onChange={handlePdfFileSelect}
           className="hidden"
         />
       </div>
@@ -366,7 +427,7 @@ export function PhotoUploader({
                   Upload photos or drag & drop files here
                 </p>
                 <p className="text-gray-400 text-xs mt-0.5">
-                  Supports images and .docx files
+                  Supports images, .docx, and .pdf files
                 </p>
               </>
             )}

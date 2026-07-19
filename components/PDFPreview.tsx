@@ -27,7 +27,7 @@ function getLayoutConfig(layout: LayoutOption) {
     case 'desc-large':
       return { imgFlex: '0 0 35%', imgMax: '35%', descFlex: '1', direction: 'row' as const, imgMaxH: '300px' };
     case 'image-only':
-      return { imgFlex: '0 0 100%', imgMax: '100%', descFlex: '1', direction: 'column' as const, imgMaxH: '400px' };
+      return { imgFlex: '0 0 100%', imgMax: '100%', descFlex: '1', direction: 'column' as const, imgMaxH: '580px' };
   }
 }
 
@@ -63,8 +63,8 @@ export function PDFPreview({
     day: 'numeric',
   });
 
-  // Group photos: 2 photos per A4 page to prevent overflow and split-image bugs
-  const photosPerPage = 2;
+  // Group photos: 1 photo per page for image-only layout to prevent overflow, 2 photos for other layouts
+  const photosPerPage = layout === 'image-only' ? 1 : 2;
   const pages: PhotoItem[][] = [];
   for (let i = 0; i < photos.length; i += photosPerPage) {
     pages.push(photos.slice(i, i + photosPerPage));
@@ -265,12 +265,13 @@ export function PDFPreview({
                             justifyContent: 'center',
                             backgroundColor: COLORS.primary,
                             color: COLORS.white,
-                            fontWeight: 700,
-                            fontSize: '10px',
-                            borderRadius: '4px',
-                            width: '24px',
-                            height: '24px',
+                            fontWeight: 800,
+                            fontSize: '16px',
+                            borderRadius: '6px',
+                            width: '36px',
+                            height: '36px',
                             flexShrink: 0,
+                            boxShadow: '0 2px 4px rgba(0,0,0,0.1)',
                           }}
                         >
                           {String(globalIndex + 1).padStart(2, '0')}
@@ -279,7 +280,7 @@ export function PDFPreview({
                       <div style={{ flex: 1 }}>
                         <h3
                           style={{
-                            fontSize: '12px',
+                            fontSize: '14px',
                             fontWeight: 700,
                             color: COLORS.primary,
                             margin: 0,
