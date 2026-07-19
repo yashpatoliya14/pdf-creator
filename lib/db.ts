@@ -11,6 +11,7 @@ export interface SavedState {
   details: Record<string, string>;
   titles: Record<string, string>;
   photoIds: string[];
+  startIndex?: number;
 }
 
 export interface SavedPhoto {

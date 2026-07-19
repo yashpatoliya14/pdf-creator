@@ -27,9 +27,11 @@ export default function Page() {
   const [layout, setLayout] = useState<LayoutOption>('image-large');
   const [showPreview, setShowPreview] = useState(true);
   const [showIndexing, setShowIndexing] = useState(true);
+  const [startIndex, setStartIndex] = useState<number>(1);
   const [isFullscreenPreview, setIsFullscreenPreview] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const pdfRef = useRef<HTMLDivElement>(null);
+  const cancelRef = useRef<boolean>(false);
 
   const selectedPhoto = photos.find((p) => p.id === selectedPhotoId);
 
@@ -68,6 +70,7 @@ export default function Page() {
         setSubtitle(saved.subtitle || '');
         setLayout(saved.layout as LayoutOption || 'image-large');
         setShowIndexing(saved.showIndexing !== false);
+        setStartIndex(saved.startIndex ?? 1);
         setDetails(saved.details || {});
         setTitles(saved.titles || {});
         
@@ -106,12 +109,13 @@ export default function Page() {
         showIndexing,
         details,
         titles,
-        photoIds: photos.map(p => p.id)
+        photoIds: photos.map(p => p.id),
+        startIndex
       });
     }, 1000); // 1s debounce
 
     return () => clearTimeout(timer);
-  }, [companyName, subtitle, photos, details, titles, layout, showIndexing]);
+  }, [companyName, subtitle, photos, details, titles, layout, showIndexing, startIndex]);
 
   const handleReset = async () => {
     if (confirm('Are you sure you want to clear all data and start fresh?')) {
@@ -122,6 +126,7 @@ export default function Page() {
       setDetails({});
       setTitles({});
       setSelectedPhotoId(undefined);
+      setStartIndex(1);
     }
   };
 
@@ -340,6 +345,7 @@ export default function Page() {
     }
 
     setIsGenerating(true);
+    cancelRef.current = false;
     
     try {
       const html2canvas = (await import('html2canvas-pro')).default;
@@ -359,6 +365,14 @@ export default function Page() {
       });
 
       for (let i = 0; i < pageElements.length; i++) {
+        // Yield to the event loop so the UI doesn't freeze (spinner keeps spinning)
+        await new Promise(resolve => setTimeout(resolve, 50));
+        
+        if (cancelRef.current) {
+          console.log('[v0] PDF generation cancelled');
+          return;
+        }
+
         const pageEl = pageElements[i] as HTMLElement;
         
         // Clone the page element to avoid breaking the original layout
@@ -443,6 +457,17 @@ export default function Page() {
                 {showPreview ? 'Hide' : 'Show'} Preview
               </Button>
 
+              {isGenerating && (
+                <Button
+                  variant="outline"
+                  onClick={() => { cancelRef.current = true; }}
+                  className="gap-2 border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700"
+                >
+                  <FaTimes size={18} />
+                  Cancel
+                </Button>
+              )}
+
               <Button
                 onClick={handleGeneratePDF}
                 disabled={photos.length === 0 || !companyName || isGenerating}
@@ -520,7 +545,7 @@ export default function Page() {
             </div>
 
             {/* Number Indexing Options */}
-            <div className="flex items-center h-[38px] pb-1">
+            <div className="flex items-center gap-4 h-[38px] pb-1">
               <label className="inline-flex items-center cursor-pointer gap-2 select-none">
                 <input
                   type="checkbox"
@@ -530,6 +555,18 @@ export default function Page() {
                 />
                 <span className="text-sm font-medium text-gray-700">Number indexing per photo</span>
               </label>
+              {showIndexing && (
+                <div className="flex items-center gap-2">
+                  <span className="text-sm text-gray-500">Start at:</span>
+                  <Input 
+                    type="number"
+                    value={startIndex || ''}
+                    onChange={(e) => setStartIndex(parseInt(e.target.value) || 1)}
+                    className="w-20 h-8 text-sm"
+                    min={1}
+                  />
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -648,6 +685,7 @@ export default function Page() {
                       titles={titles}
                       layout={layout}
                       showIndexing={showIndexing}
+                      startIndex={startIndex}
                       subtitle={subtitle}
                     />
                   </div>
@@ -702,6 +740,7 @@ export default function Page() {
                   titles={titles}
                   layout={layout}
                   showIndexing={showIndexing}
+                  startIndex={startIndex}
                   subtitle={subtitle}
                 />
               </div>
@@ -710,14 +749,16 @@ export default function Page() {
         </div>
       )}
 
-      {/* Hidden container: rendered far below the viewport flow to ensure browser computes layout & paint for html2canvas */}
+      {/* Hidden container: rendered off-screen to ensure browser computes layout & paint for html2canvas */}
       <div
         style={{
-          position: 'absolute',
-          top: '500vh',
-          left: 0,
+          position: 'fixed',
+          top: '-9999px',
+          left: '-9999px',
           width: '794px',
           pointerEvents: 'none',
+          opacity: 0,
+          zIndex: -9999,
         }}
         data-pdf-container
       >
@@ -732,6 +773,7 @@ export default function Page() {
             titles={titles}
             layout={layout}
             showIndexing={showIndexing}
+            startIndex={startIndex}
             subtitle={subtitle}
           />
         </div>

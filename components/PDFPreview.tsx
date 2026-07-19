@@ -12,6 +12,7 @@ interface PDFPreviewProps {
   layout?: LayoutOption;
   showIndexing?: boolean;
   subtitle?: string;
+  startIndex?: number;
 }
 
 const A4_WIDTH = 794;
@@ -52,7 +53,8 @@ export function PDFPreview({
   titles = {},
   layout = 'image-large',
   showIndexing = true,
-  subtitle = ''
+  subtitle = '',
+  startIndex = 1
 }: PDFPreviewProps) {
   const cfg = getLayoutConfig(layout);
   const currentDate = new Date().toLocaleDateString('en-US', {
@@ -241,7 +243,7 @@ export function PDFPreview({
             {/* Photo Entries Grid (arranged vertically) */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
               {pagePhotos.map((photo, index) => {
-                const globalIndex = pageIndex * photosPerPage + index;
+                const globalIndex = (startIndex - 1) + pageIndex * photosPerPage + index;
                 const title = titles[photo.id] || 'Description';
 
                 return (
