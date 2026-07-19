@@ -363,8 +363,6 @@ export default function Page() {
           useCORS: true,
           allowTaint: true,
           backgroundColor: '#ffffff',
-          width: 794,
-          height: 1123,
         });
 
         const imgData = canvas.toDataURL('image/jpeg', 0.88); // Optimize compressed quality
@@ -373,14 +371,14 @@ export default function Page() {
           pdf.addPage();
         }
         
-        pdf.addImage(imgData, 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
+        pdf.addImage(imgData, 'JPEG', 0, 0, 210, 297);
       }
 
       pdf.save(`${companyName || 'document'}.pdf`);
       console.log('[v0] PDF generated successfully');
     } catch (error) {
       console.error('[v0] Error generating PDF:', error);
-      alert('Error generating PDF. Please try again.');
+      alert(`Error generating PDF: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
       setIsGenerating(false);
     }
@@ -686,15 +684,13 @@ export default function Page() {
         </div>
       )}
 
-      {/* Hidden container: rendered at top-left with opacity 0 to ensure browser computes layout for html2canvas */}
+      {/* Hidden container: rendered far below the viewport flow to ensure browser computes layout & paint for html2canvas */}
       <div
         style={{
-          position: 'fixed',
-          top: 0,
+          position: 'absolute',
+          top: '500vh',
           left: 0,
           width: '794px',
-          zIndex: -9999,
-          opacity: 0,
           pointerEvents: 'none',
         }}
         data-pdf-container
