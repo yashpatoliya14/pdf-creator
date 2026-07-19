@@ -1,13 +1,14 @@
 'use client';
 
-import { useState, useRef } from 'react';
+import { useState, useRef, useCallback, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card } from '@/components/ui/card';
 import { PhotoUploader, PhotoItem } from '@/components/PhotoUploader';
 import { RichTextEditor } from '@/components/RichTextEditor';
 import { PDFPreview, LayoutOption } from '@/components/PDFPreview';
-import { FaFileDownload, FaEye, FaEyeSlash, FaImage, FaAlignLeft, FaEquals, FaExpand, FaTimes } from 'react-icons/fa';
+import { FaFileDownload, FaEye, FaEyeSlash, FaImage, FaAlignLeft, FaEquals, FaExpand, FaTimes, FaUndo } from 'react-icons/fa';
+import { saveStateToDB, loadStateFromDB, savePhotoToDB, loadPhotoFromDB, deletePhotoFromDB, clearStateFromDB } from '@/lib/db';
 
 const LAYOUT_OPTIONS: { value: LayoutOption; label: string; desc: string; icon: React.ReactNode }[] = [
   { value: 'image-large', label: 'Image Larger', desc: 'Image 65% — Desc 35%', icon: <FaImage size={14} /> },
@@ -18,6 +19,7 @@ const LAYOUT_OPTIONS: { value: LayoutOption; label: string; desc: string; icon: 
 
 export default function Page() {
   const [companyName, setCompanyName] = useState('');
+  const [subtitle, setSubtitle] = useState('');
   const [photos, setPhotos] = useState<PhotoItem[]>([]);
   const [selectedPhotoId, setSelectedPhotoId] = useState<string>();
   const [details, setDetails] = useState<Record<string, string>>({});
@@ -26,9 +28,102 @@ export default function Page() {
   const [showPreview, setShowPreview] = useState(true);
   const [showIndexing, setShowIndexing] = useState(true);
   const [isFullscreenPreview, setIsFullscreenPreview] = useState(false);
+  const [isGenerating, setIsGenerating] = useState(false);
   const pdfRef = useRef<HTMLDivElement>(null);
 
   const selectedPhoto = photos.find((p) => p.id === selectedPhotoId);
+
+  // Sync photos to IndexedDB key-by-key to avoid writing all files on every small edit
+  const handlePhotosChange = useCallback(async (newPhotosOrUpdater: PhotoItem[] | ((prev: PhotoItem[]) => PhotoItem[])) => {
+    setPhotos(prev => {
+      const nextPhotos = typeof newPhotosOrUpdater === 'function' ? newPhotosOrUpdater(prev) : newPhotosOrUpdater;
+      
+      // Save newly added photos in background
+      const addedPhotos = nextPhotos.filter(np => !prev.some(p => p.id === np.id));
+      addedPhotos.forEach(p => {
+        savePhotoToDB({
+          id: p.id,
+          file: p.file,
+          name: p.file.name,
+          type: p.file.type
+        });
+      });
+
+      // Delete removed photos in background
+      const deletedPhotos = prev.filter(p => !nextPhotos.some(np => np.id === p.id));
+      deletedPhotos.forEach(p => {
+        deletePhotoFromDB(p.id);
+      });
+
+      return nextPhotos;
+    });
+  }, []);
+
+  // Load state on mount
+  useEffect(() => {
+    async function loadSavedState() {
+      const saved = await loadStateFromDB();
+      if (saved) {
+        setCompanyName(saved.companyName || '');
+        setSubtitle(saved.subtitle || '');
+        setLayout(saved.layout as LayoutOption || 'image-large');
+        setShowIndexing(saved.showIndexing !== false);
+        setDetails(saved.details || {});
+        setTitles(saved.titles || {});
+        
+        // Reconstruct Photos by loading each one individually from the separate store
+        if (saved.photoIds && saved.photoIds.length > 0) {
+          const reconstructed: PhotoItem[] = [];
+          for (const id of saved.photoIds) {
+            const photoRecord = await loadPhotoFromDB(id);
+            if (photoRecord) {
+              reconstructed.push({
+                id: photoRecord.id,
+                file: new File([photoRecord.file], photoRecord.name, { type: photoRecord.type }),
+                preview: URL.createObjectURL(photoRecord.file)
+              });
+            }
+          }
+          setPhotos(reconstructed);
+          if (reconstructed.length > 0) {
+            setSelectedPhotoId(reconstructed[0].id);
+          }
+        }
+      }
+    }
+    loadSavedState();
+  }, []);
+
+  // Save state on change (metadata only - extremely fast, instant writes!)
+  useEffect(() => {
+    if (photos.length === 0 && !companyName && !subtitle) return;
+
+    const timer = setTimeout(async () => {
+      await saveStateToDB({
+        companyName,
+        subtitle,
+        layout,
+        showIndexing,
+        details,
+        titles,
+        photoIds: photos.map(p => p.id)
+      });
+    }, 1000); // 1s debounce
+
+    return () => clearTimeout(timer);
+  }, [companyName, subtitle, photos, details, titles, layout, showIndexing]);
+
+  const handleReset = async () => {
+    if (confirm('Are you sure you want to clear all data and start fresh?')) {
+      await clearStateFromDB();
+      setCompanyName('');
+      setSubtitle('');
+      setPhotos([]);
+      setDetails({});
+      setTitles({});
+      setSelectedPhotoId(undefined);
+    }
+  };
 
   const handleDetailsChange = (content: string) => {
     if (selectedPhotoId) {
@@ -48,47 +143,237 @@ export default function Page() {
     }
   };
 
+  // Handler for Word file import
+  const handleWordImport = useCallback(
+    (data: { html: string; images: { id: string; dataUrl: string }[]; fileName: string }) => {
+      const { html, images, fileName } = data;
+
+      if (images.length > 0) {
+        // Create a PhotoItem for each extracted image
+        // Split the HTML content among the images
+        const newPhotos: PhotoItem[] = [];
+        const newDetails: Record<string, string> = {};
+        const newTitles: Record<string, string> = {};
+
+        // Parse HTML to find text between images
+        const parser = new DOMParser();
+        const doc = parser.parseFromString(html, 'text/html');
+        const body = doc.body;
+
+        // Walk through the document and collect sections
+        type Section = { text: string; imageDataUrl?: string };
+        const sections: Section[] = [];
+        let currentText = '';
+
+        const processNode = (node: Node) => {
+          if (node.nodeName === 'IMG') {
+            const imgEl = node as HTMLImageElement;
+            const src = imgEl.getAttribute('src') || '';
+            // Push any accumulated text as part of this image section
+            sections.push({ text: currentText.trim(), imageDataUrl: src });
+            currentText = '';
+          } else if (node.nodeType === Node.TEXT_NODE) {
+            currentText += node.textContent || '';
+          } else if (node.nodeType === Node.ELEMENT_NODE) {
+            const el = node as HTMLElement;
+            // Get outer HTML for non-img elements
+            if (el.children.length === 0 && !el.querySelector('img')) {
+              currentText += el.outerHTML;
+            } else {
+              // Has children, recurse
+              for (const child of Array.from(el.childNodes)) {
+                processNode(child);
+              }
+            }
+          }
+        };
+
+        for (const child of Array.from(body.childNodes)) {
+          processNode(child);
+        }
+
+        // If there's remaining text without an image, add it as the last section
+        if (currentText.trim()) {
+          sections.push({ text: currentText.trim() });
+        }
+
+        // Create photo entries for sections with images
+        const imageSections = sections.filter((s) => s.imageDataUrl);
+        const textOnlySections = sections.filter((s) => !s.imageDataUrl && s.text);
+
+        if (imageSections.length > 0) {
+          imageSections.forEach((section, idx) => {
+            const id = `word-${Date.now()}-${idx}`;
+            // Convert data URL to a File/Blob for consistency
+            const dataUrl = section.imageDataUrl!;
+
+            // Create a minimal File from data URL
+            const byteString = atob(dataUrl.split(',')[1] || '');
+            const mimeMatch = dataUrl.match(/data:([^;]+);/);
+            const mimeType = mimeMatch ? mimeMatch[1] : 'image/png';
+            const ab = new ArrayBuffer(byteString.length);
+            const ia = new Uint8Array(ab);
+            for (let i = 0; i < byteString.length; i++) {
+              ia[i] = byteString.charCodeAt(i);
+            }
+            const blob = new Blob([ab], { type: mimeType });
+            const file = new File([blob], `${fileName}-image-${idx + 1}.${mimeType.split('/')[1] || 'png'}`, {
+              type: mimeType,
+            });
+
+            newPhotos.push({
+              id,
+              file,
+              preview: dataUrl,
+            });
+
+            // Assign description text to this image
+            let descriptionHtml = section.text || '';
+
+            // For the first image, also prepend any text-only sections that came before all images
+            if (idx === 0 && textOnlySections.length > 0) {
+              const preText = textOnlySections.map((s) => s.text).join('');
+              descriptionHtml = preText + (descriptionHtml ? '<br/>' + descriptionHtml : '');
+            }
+
+            newDetails[id] = descriptionHtml || '';
+            newTitles[id] = `${fileName} — Image ${idx + 1}`;
+          });
+        } else {
+          // No images found in the document, but we have images array from mammoth
+          // Use the mammoth-extracted images directly
+          images.forEach((img, idx) => {
+            const id = img.id;
+            const dataUrl = img.dataUrl;
+
+            const byteString = atob(dataUrl.split(',')[1] || '');
+            const mimeMatch = dataUrl.match(/data:([^;]+);/);
+            const mimeType = mimeMatch ? mimeMatch[1] : 'image/png';
+            const ab = new ArrayBuffer(byteString.length);
+            const ia = new Uint8Array(ab);
+            for (let i = 0; i < byteString.length; i++) {
+              ia[i] = byteString.charCodeAt(i);
+            }
+            const blob = new Blob([ab], { type: mimeType });
+            const file = new File([blob], `${fileName}-image-${idx + 1}.${mimeType.split('/')[1] || 'png'}`, {
+              type: mimeType,
+            });
+
+            newPhotos.push({
+              id,
+              file,
+              preview: dataUrl,
+            });
+
+            // Distribute text evenly or put all in first
+            newDetails[id] = idx === 0 ? html : '';
+            newTitles[id] = `${fileName} — Image ${idx + 1}`;
+          });
+        }
+
+        setPhotos((prev) => {
+          const next = [...prev, ...newPhotos];
+          // Write the new photos to IDB key-by-key in background
+          newPhotos.forEach(p => {
+            savePhotoToDB({ id: p.id, file: p.file, name: p.file.name, type: p.file.type });
+          });
+          return next;
+        });
+        setDetails((prev) => ({ ...prev, ...newDetails }));
+        setTitles((prev) => ({ ...prev, ...newTitles }));
+
+        // Select the first new photo
+        if (newPhotos.length > 0) {
+          setSelectedPhotoId(newPhotos[0].id);
+        }
+      } else {
+        // No images in the Word doc — create a single text-only entry
+        // with a placeholder image
+        const id = `word-text-${Date.now()}`;
+
+        // Create a small placeholder image (1x1 transparent PNG)
+        const canvas = document.createElement('canvas');
+        canvas.width = 400;
+        canvas.height = 300;
+        const ctx = canvas.getContext('2d')!;
+        // Draw a nice placeholder
+        ctx.fillStyle = '#f3f4f6';
+        ctx.fillRect(0, 0, 400, 300);
+        ctx.fillStyle = '#9ca3af';
+        ctx.font = 'bold 16px Arial';
+        ctx.textAlign = 'center';
+        ctx.fillText('📄 ' + fileName, 200, 140);
+        ctx.font = '12px Arial';
+        ctx.fillText('Word Document', 200, 165);
+        const placeholderUrl = canvas.toDataURL('image/png');
+
+        const blob = new Blob(
+          [Uint8Array.from(atob(placeholderUrl.split(',')[1]), (c) => c.charCodeAt(0))],
+          { type: 'image/png' }
+        );
+        const file = new File([blob], `${fileName}-placeholder.png`, { type: 'image/png' });
+
+        const newPhoto: PhotoItem = {
+          id,
+          file,
+          preview: placeholderUrl,
+        };
+
+        setPhotos((prev) => {
+          const next = [...prev, newPhoto];
+          savePhotoToDB({ id: newPhoto.id, file: newPhoto.file, name: newPhoto.file.name, type: newPhoto.file.type });
+          return next;
+        });
+        setDetails((prev) => ({ ...prev, [id]: html }));
+        setTitles((prev) => ({ ...prev, [id]: fileName }));
+        setSelectedPhotoId(id);
+      }
+    },
+    []
+  );
+
   const handleGeneratePDF = async () => {
     if (!pdfRef.current) {
       alert('Please add photos and details before generating PDF.');
       return;
     }
 
+    setIsGenerating(true);
     try {
       const html2canvas = (await import('html2canvas-pro')).default;
       const { jsPDF } = await import('jspdf');
 
-      const canvas = await html2canvas(pdfRef.current, {
-        scale: 2,
-        useCORS: true,
-        allowTaint: true,
-        backgroundColor: '#ffffff',
-        width: 794,
-      });
+      const pageElements = pdfRef.current.querySelectorAll('[data-pdf-page]');
+      if (pageElements.length === 0) {
+        alert('No pages found to generate.');
+        setIsGenerating(false);
+        return;
+      }
 
-      const imgData = canvas.toDataURL('image/jpeg', 0.95);
       const pdf = new jsPDF({
         orientation: 'portrait',
         unit: 'mm',
         format: 'a4',
       });
 
-      const pageWidth = pdf.internal.pageSize.getWidth();
-      const pageHeight = pdf.internal.pageSize.getHeight();
-      const imgWidth = pageWidth - 20;
-      const imgHeight = (canvas.height * imgWidth) / canvas.width;
+      for (let i = 0; i < pageElements.length; i++) {
+        const pageEl = pageElements[i] as HTMLElement;
+        const canvas = await html2canvas(pageEl, {
+          scale: 1.5, // 1.5 scale is high-res enough for print but optimizes compile speed & size
+          useCORS: true,
+          allowTaint: true,
+          backgroundColor: '#ffffff',
+          width: 794,
+          height: 1123,
+        });
 
-      let heightLeft = imgHeight;
-      let position = 10;
-
-      pdf.addImage(imgData, 'JPEG', 10, position, imgWidth, imgHeight);
-      heightLeft -= pageHeight - 20;
-
-      while (heightLeft >= 0) {
-        position = heightLeft - imgHeight + 10;
-        pdf.addPage();
-        pdf.addImage(imgData, 'JPEG', 10, position, imgWidth, imgHeight);
-        heightLeft -= pageHeight - 20;
+        const imgData = canvas.toDataURL('image/jpeg', 0.88); // Optimize compressed quality
+        
+        if (i > 0) {
+          pdf.addPage();
+        }
+        
+        pdf.addImage(imgData, 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
       }
 
       pdf.save(`${companyName || 'document'}.pdf`);
@@ -96,6 +381,8 @@ export default function Page() {
     } catch (error) {
       console.error('[v0] Error generating PDF:', error);
       alert('Error generating PDF. Please try again.');
+    } finally {
+      setIsGenerating(false);
     }
   };
 
@@ -115,6 +402,16 @@ export default function Page() {
             <div className="flex gap-2">
               <Button
                 variant="outline"
+                onClick={handleReset}
+                className="gap-2 border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700"
+                title="Reset / Start Fresh"
+              >
+                <FaUndo size={14} />
+                Reset
+              </Button>
+
+              <Button
+                variant="outline"
                 onClick={() => setShowPreview(!showPreview)}
                 className="gap-2"
               >
@@ -124,11 +421,15 @@ export default function Page() {
 
               <Button
                 onClick={handleGeneratePDF}
-                disabled={photos.length === 0 || !companyName}
+                disabled={photos.length === 0 || !companyName || isGenerating}
                 className="bg-blue-600 hover:bg-blue-700 text-white gap-2"
               >
-                <FaFileDownload size={18} />
-                Generate PDF
+                {isGenerating ? (
+                  <FaSpinner className="animate-spin" size={18} />
+                ) : (
+                  <FaFileDownload size={18} />
+                )}
+                {isGenerating ? 'Generating...' : 'Generate PDF'}
               </Button>
             </div>
           </div>
@@ -140,15 +441,29 @@ export default function Page() {
         <div className="max-w-7xl mx-auto px-6 py-4">
           <div className="flex flex-wrap items-end gap-6">
             {/* Company Name */}
-            <div className="flex-1 min-w-[200px]">
+            <div className="min-w-[200px]">
               <label className="block text-sm font-medium text-gray-700 mb-2">
-                Company Name (for PDF header)
+                Company Name
               </label>
               <Input
                 type="text"
                 value={companyName}
                 onChange={(e) => setCompanyName(e.target.value)}
                 placeholder="Enter your company name"
+                className="max-w-md"
+              />
+            </div>
+
+            {/* Subtitle */}
+            <div className="min-w-[200px]">
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                PDF Subtitle
+              </label>
+              <Input
+                type="text"
+                value={subtitle}
+                onChange={(e) => setSubtitle(e.target.value)}
+                placeholder="e.g. Product Information, Site Report..."
                 className="max-w-md"
               />
             </div>
@@ -197,32 +512,35 @@ export default function Page() {
       </div>
 
       {/* Main Content — 3 columns: Photos + Editor + Preview */}
-      <div className="max-w-7xl mx-auto px-6 py-8">
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div className="max-w-7xl mx-auto px-6 py-6">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6" style={{ height: 'calc(100vh - 220px)', minHeight: '500px' }}>
           {/* Left: Photo Uploader */}
-          <div>
-            <Card className="h-full p-6 flex flex-col">
-              <h2 className="text-lg font-semibold text-gray-900 mb-4">Photos</h2>
-              <PhotoUploader
+          <div className="min-h-0 flex flex-col">
+            <Card className="flex-1 p-6 flex flex-col min-h-0 overflow-hidden">
+              <h2 className="text-lg font-semibold text-gray-900 mb-4 flex-shrink-0">Photos & Files</h2>
+              <div className="flex-1 min-h-0 overflow-y-auto">
+                <PhotoUploader
                 photos={photos}
-                onPhotosChange={setPhotos}
+                onPhotosChange={handlePhotosChange}
                 onPhotoSelect={setSelectedPhotoId}
                 selectedPhotoId={selectedPhotoId}
+                onWordImport={handleWordImport}
               />
+              </div>
             </Card>
           </div>
 
           {/* Middle: Rich Text Editor + Title */}
-          <div>
-            <Card className="h-full p-6 flex flex-col">
-              <h2 className="text-lg font-semibold text-gray-900 mb-4">
+          <div className="min-h-0 flex flex-col">
+            <Card className="flex-1 p-6 flex flex-col min-h-0 overflow-hidden">
+              <h2 className="text-lg font-semibold text-gray-900 mb-4 flex-shrink-0">
                 {selectedPhoto ? `Photo ${photos.findIndex((p) => p.id === selectedPhotoId) + 1} Details` : 'Select a photo'}
               </h2>
 
               {selectedPhoto ? (
-                <div className="flex flex-col gap-4 flex-1">
+                <div className="flex flex-col gap-4 flex-1 min-h-0">
                   {/* Editable title */}
-                  <div>
+                  <div className="flex-shrink-0">
                     <label className="block text-xs font-medium text-gray-500 mb-1">
                       Description Title
                     </label>
@@ -236,11 +554,12 @@ export default function Page() {
                   </div>
 
                   {/* Rich text editor */}
-                  <div className="flex-1">
+                  <div className="flex-1 min-h-0 flex flex-col">
                     <label className="block text-xs font-medium text-gray-500 mb-1">
                       Content
                     </label>
                     <RichTextEditor
+                      key={selectedPhotoId}
                       value={details[selectedPhotoId!] || ''}
                       onChange={handleDetailsChange}
                       placeholder="Describe this photo..."
@@ -257,8 +576,8 @@ export default function Page() {
 
           {/* Right: Scaled-down PDF Preview (thumbnail, no scroll) */}
           {showPreview && (
-            <div>
-              <Card className="p-4 flex flex-col bg-gray-50 overflow-hidden text-gray-900">
+            <div className="min-h-0 flex flex-col">
+              <Card className="flex-1 p-4 flex flex-col bg-gray-50 overflow-hidden text-gray-900 min-h-0">
                 <div className="flex items-center justify-between mb-3">
                   <div className="flex items-center gap-2">
                     <h2 className="text-sm font-semibold text-gray-900">Preview</h2>
@@ -300,11 +619,12 @@ export default function Page() {
                   >
                     <PDFPreview
                       companyName={companyName}
-                      photos={photos}
+                      photos={photos.slice(0, 4)}
                       details={details}
                       titles={titles}
                       layout={layout}
                       showIndexing={showIndexing}
+                      subtitle={subtitle}
                     />
                   </div>
                 </div>
@@ -319,7 +639,8 @@ export default function Page() {
           <ul className="text-sm text-blue-800 space-y-1">
             <li>✓ Enter your company name at the top</li>
             <li>✓ Choose a PDF layout (Image Larger, Balanced, Desc Larger, or Image Only)</li>
-            <li>✓ Upload photos using the upload button</li>
+            <li>✓ Upload photos using the upload button (select multiple at once)</li>
+            <li>✓ Import a Word (.docx) file to auto-extract images and text</li>
             <li>✓ Select each photo, set a custom title, and add descriptions</li>
             <li>✓ Drag photos to reorder them in your PDF</li>
             <li>✓ Click &quot;Generate PDF&quot; to download your document</li>
@@ -357,6 +678,7 @@ export default function Page() {
                   titles={titles}
                   layout={layout}
                   showIndexing={showIndexing}
+                  subtitle={subtitle}
                 />
               </div>
             </div>
@@ -380,6 +702,7 @@ export default function Page() {
             titles={titles}
             layout={layout}
             showIndexing={showIndexing}
+            subtitle={subtitle}
           />
         </div>
       </div>
