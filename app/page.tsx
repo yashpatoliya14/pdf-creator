@@ -7,7 +7,7 @@ import { Card } from '@/components/ui/card';
 import { PhotoUploader, PhotoItem } from '@/components/PhotoUploader';
 import { RichTextEditor } from '@/components/RichTextEditor';
 import { PDFPreview, LayoutOption } from '@/components/PDFPreview';
-import { FaFileDownload, FaEye, FaEyeSlash, FaImage, FaAlignLeft, FaEquals, FaExpand, FaTimes, FaUndo } from 'react-icons/fa';
+import { FaFileDownload, FaEye, FaEyeSlash, FaImage, FaAlignLeft, FaEquals, FaExpand, FaTimes, FaUndo, FaSpinner } from 'react-icons/fa';
 import { saveStateToDB, loadStateFromDB, savePhotoToDB, loadPhotoFromDB, deletePhotoFromDB, clearStateFromDB } from '@/lib/db';
 
 const LAYOUT_OPTIONS: { value: LayoutOption; label: string; desc: string; icon: React.ReactNode }[] = [
@@ -333,17 +333,19 @@ export default function Page() {
   );
 
   const handleGeneratePDF = async () => {
-    if (!pdfRef.current) {
+    const container = pdfRef.current;
+    if (!container) {
       alert('Please add photos and details before generating PDF.');
       return;
     }
 
     setIsGenerating(true);
+    
     try {
-      const html2canvas = (await import('html2canvas')).default;
+      const html2canvas = (await import('html2canvas-pro')).default;
       const { jsPDF } = await import('jspdf');
 
-      const pageElements = pdfRef.current.querySelectorAll('[data-pdf-page]');
+      const pageElements = container.querySelectorAll('[data-pdf-page]');
       if (pageElements.length === 0) {
         alert('No pages found to generate.');
         setIsGenerating(false);
@@ -358,20 +360,43 @@ export default function Page() {
 
       for (let i = 0; i < pageElements.length; i++) {
         const pageEl = pageElements[i] as HTMLElement;
-        const canvas = await html2canvas(pageEl, {
-          scale: 1.5, // 1.5 scale is high-res enough for print but optimizes compile speed & size
-          useCORS: true,
-          allowTaint: true,
-          backgroundColor: '#ffffff',
-        });
+        
+        // Clone the page element to avoid breaking the original layout
+        const clone = pageEl.cloneNode(true) as HTMLElement;
+        
+        // Style the clone to be visible to the layout engine but placed offscreen and behind the body
+        clone.style.position = 'fixed';
+        clone.style.top = '0';
+        clone.style.left = '0';
+        clone.style.zIndex = '-99999';
+        clone.style.opacity = '1';
+        clone.style.visibility = 'visible';
+        clone.style.width = '794px';
+        clone.style.height = '1123px';
+        clone.style.margin = '0';
+        
+        // Append directly as a top-level child of body to guarantee html2canvas succeeds in finding it
+        document.body.appendChild(clone);
+        
+        try {
+          const canvas = await html2canvas(clone, {
+            scale: 1.5, // 1.5 scale is high-res enough for print but optimizes compile speed & size
+            useCORS: true,
+            allowTaint: true,
+            backgroundColor: '#ffffff',
+          });
 
-        const imgData = canvas.toDataURL('image/jpeg', 0.88); // Optimize compressed quality
-        
-        if (i > 0) {
-          pdf.addPage();
+          const imgData = canvas.toDataURL('image/jpeg', 0.88); // Optimize compressed quality
+          
+          if (i > 0) {
+            pdf.addPage();
+          }
+          
+          pdf.addImage(imgData, 'JPEG', 0, 0, 210, 297);
+        } finally {
+          // Remove the temporary clone from DOM
+          document.body.removeChild(clone);
         }
-        
-        pdf.addImage(imgData, 'JPEG', 0, 0, 210, 297);
       }
 
       pdf.save(`${companyName || 'document'}.pdf`);
@@ -380,6 +405,7 @@ export default function Page() {
       console.error('[v0] Error generating PDF:', error);
       alert(`Error generating PDF: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
+
       setIsGenerating(false);
     }
   };
