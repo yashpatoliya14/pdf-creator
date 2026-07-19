@@ -807,7 +807,12 @@ export default function Page() {
 
       {/* Main Content — 3 columns: Photos + Editor + Preview */}
       <div className="max-w-7xl mx-auto px-6 py-6">
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6" style={{ height: 'calc(100vh - 220px)', minHeight: '500px' }}>
+        <div
+          className={`grid grid-cols-1 ${
+            showPreview ? 'lg:grid-cols-3' : 'lg:grid-cols-2'
+          } gap-6`}
+          style={{ height: 'calc(100vh - 220px)', minHeight: '500px' }}
+        >
           {/* Left: Photo Uploader */}
           <div className="min-h-0 flex flex-col">
             <Card className="flex-1 p-6 flex flex-col min-h-0 overflow-hidden">
