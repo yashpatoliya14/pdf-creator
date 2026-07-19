@@ -11,6 +11,7 @@ export async function convertPdfClientSide(file: File): Promise<{
   html: string;
   images: { id: string; dataUrl: string }[];
   fileName: string;
+  importedState?: any;
 }> {
   if (typeof window === 'undefined') {
     throw new Error('This function can only be run in the browser.');
@@ -25,8 +26,28 @@ export async function convertPdfClientSide(file: File): Promise<{
   const arrayBuffer = await file.arrayBuffer();
   const loadingTask = pdfjs.getDocument({ data: arrayBuffer });
   const pdf = await loadingTask.promise;
-  const numPages = pdf.numPages;
 
+  // Try to parse metadata keywords first for perfect round-trip extraction
+  try {
+    const { info } = await pdf.getMetadata();
+    // pdf.js maps metadata keys differently based on versions, check both
+    const keywords = info?.Keywords || info?.keywords || (info as any)?.Custom?.keywords;
+    if (keywords) {
+      const parsed = JSON.parse(keywords);
+      if (parsed && Array.isArray(parsed.photos)) {
+        return {
+          html: '',
+          images: [],
+          fileName: file.name.replace(/\.pdf$/i, ''),
+          importedState: parsed
+        };
+      }
+    }
+  } catch (e) {
+    console.log('PDF metadata parsing skipped or failed, falling back to canvas extraction:', e);
+  }
+
+  const numPages = pdf.numPages;
   const images: { id: string; dataUrl: string }[] = [];
   let html = '';
 

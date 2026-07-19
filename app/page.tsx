@@ -17,6 +17,15 @@ const LAYOUT_OPTIONS: { value: LayoutOption; label: string; desc: string; icon: 
   { value: 'image-only', label: 'Image Only', desc: 'Full width image, desc below', icon: <FaImage size={14} /> },
 ];
 
+function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (e) => resolve(e.target?.result as string || '');
+    reader.onerror = (err) => reject(err);
+    reader.readAsDataURL(file);
+  });
+}
+
 export default function Page() {
   const [companyName, setCompanyName] = useState('');
   const [subtitle, setSubtitle] = useState('');
@@ -315,6 +324,135 @@ export default function Page() {
     []
   );
 
+  // Handler for PDF file import (extracts full state metadata or falls back to canvas page renders)
+  const handlePdfImport = useCallback(
+    async (data: { html: string; images: { id: string; dataUrl: string }[]; fileName: string; importedState?: any }) => {
+      const { html, images, fileName, importedState } = data;
+
+      if (importedState) {
+        // Round-trip metadata restore!
+        const {
+          companyName: savedCompany,
+          subtitle: savedSubtitle,
+          layout: savedLayout,
+          showIndexing: savedIndexing,
+          startIndex: savedStart,
+          brightness: savedBrightness,
+          headerInside: savedHeaderInside,
+          seriesSize: savedSeriesSize,
+          seriesAlign: savedSeriesAlign,
+          textSize: savedTextSize,
+          photos: savedPhotos,
+          details: savedDetails
+        } = importedState;
+
+        if (savedCompany !== undefined) setCompanyName(savedCompany);
+        if (savedSubtitle !== undefined) setSubtitle(savedSubtitle);
+        if (savedLayout !== undefined) setLayout(savedLayout as LayoutOption);
+        if (savedIndexing !== undefined) setShowIndexing(savedIndexing);
+        if (savedStart !== undefined) setStartIndex(savedStart);
+        if (savedBrightness !== undefined) setBrightness(savedBrightness);
+        if (savedHeaderInside !== undefined) setHeaderInside(savedHeaderInside);
+        if (savedSeriesSize !== undefined) setSeriesSize(savedSeriesSize);
+        if (savedSeriesAlign !== undefined) setSeriesAlign(savedSeriesAlign);
+        if (savedTextSize !== undefined) setTextSize(savedTextSize);
+
+        if (Array.isArray(savedPhotos)) {
+          const newPhotos: PhotoItem[] = [];
+          const detailsMap: Record<string, string> = {};
+
+          savedPhotos.forEach((p: any, idx: number) => {
+            const id = `pdf-imported-${Date.now()}-${idx}`;
+            
+            const byteString = atob(p.dataUrl.split(',')[1] || '');
+            const mimeMatch = p.dataUrl.match(/data:([^;]+);/);
+            const mimeType = mimeMatch ? mimeMatch[1] : p.type || 'image/png';
+            const ab = new ArrayBuffer(byteString.length);
+            const ia = new Uint8Array(ab);
+            for (let i = 0; i < byteString.length; i++) {
+              ia[i] = byteString.charCodeAt(i);
+            }
+            const blob = new Blob([ab], { type: mimeType });
+            const file = new File([blob], p.name || `photo-${idx + 1}.png`, {
+              type: mimeType,
+            });
+
+            newPhotos.push({
+              id,
+              file,
+              preview: p.dataUrl
+            });
+
+            detailsMap[id] = savedDetails[p.id] || '';
+          });
+
+          setPhotos((prev) => {
+            const next = [...prev, ...newPhotos];
+            newPhotos.forEach(p => {
+              savePhotoToDB({ id: p.id, file: p.file, name: p.file.name, type: p.file.type });
+            });
+            return next;
+          });
+          setDetails((prev) => ({ ...prev, ...detailsMap }));
+
+          if (newPhotos.length > 0) {
+            setSelectedPhotoId(newPhotos[0].id);
+          }
+        }
+      } else {
+        if (images.length > 0) {
+          const newPhotos: PhotoItem[] = [];
+          const detailsMap: Record<string, string> = {};
+
+          const parser = new DOMParser();
+          const doc = parser.parseFromString(html, 'text/html');
+          const paragraphs = Array.from(doc.querySelectorAll('p'));
+
+          images.forEach((img, idx) => {
+            const id = img.id;
+            const dataUrl = img.dataUrl;
+
+            const byteString = atob(dataUrl.split(',')[1] || '');
+            const mimeMatch = dataUrl.match(/data:([^;]+);/);
+            const mimeType = mimeMatch ? mimeMatch[1] : 'image/png';
+            const ab = new ArrayBuffer(byteString.length);
+            const ia = new Uint8Array(ab);
+            for (let i = 0; i < byteString.length; i++) {
+              ia[i] = byteString.charCodeAt(i);
+            }
+            const blob = new Blob([ab], { type: mimeType });
+            const file = new File([blob], `${fileName}-page-${idx + 1}.png`, {
+              type: mimeType,
+            });
+
+            newPhotos.push({
+              id,
+              file,
+              preview: dataUrl,
+            });
+
+            const pageText = paragraphs[idx]?.innerHTML || '';
+            detailsMap[id] = pageText;
+          });
+
+          setPhotos((prev) => {
+            const next = [...prev, ...newPhotos];
+            newPhotos.forEach(p => {
+              savePhotoToDB({ id: p.id, file: p.file, name: p.file.name, type: p.file.type });
+            });
+            return next;
+          });
+          setDetails((prev) => ({ ...prev, ...detailsMap }));
+
+          if (newPhotos.length > 0) {
+            setSelectedPhotoId(newPhotos[0].id);
+          }
+        }
+      }
+    },
+    []
+  );
+
   const handleGeneratePDF = async () => {
     const container = pdfRef.current;
     if (!container) {
@@ -390,6 +528,40 @@ export default function Page() {
           document.body.removeChild(clone);
         }
       }
+
+      // Serialize state and convert photo files to base64 data URLs
+      const serializedPhotos = await Promise.all(
+        photos.map(async (p) => {
+          const dataUrl = await fileToDataUrl(p.file);
+          return {
+            id: p.id,
+            name: p.file.name,
+            type: p.file.type,
+            dataUrl
+          };
+        })
+      );
+
+      const stateJson = JSON.stringify({
+        companyName,
+        subtitle,
+        layout,
+        showIndexing,
+        startIndex,
+        brightness,
+        headerInside,
+        seriesSize,
+        seriesAlign,
+        textSize,
+        photos: serializedPhotos,
+        details
+      });
+
+      pdf.setProperties({
+        title: companyName || 'Product Report',
+        subject: subtitle || 'Product Details',
+        keywords: stateJson
+      });
 
       pdf.save(`${companyName || 'document'}.pdf`);
       console.log('[v0] PDF generated successfully');
@@ -647,6 +819,7 @@ export default function Page() {
                 onPhotoSelect={setSelectedPhotoId}
                 selectedPhotoId={selectedPhotoId}
                 onWordImport={handleWordImport}
+                onPdfImport={handlePdfImport}
               />
               </div>
             </Card>

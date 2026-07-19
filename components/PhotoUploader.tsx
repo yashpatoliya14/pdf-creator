@@ -116,7 +116,6 @@ export function PhotoUploader({
 }: PhotoUploaderProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const wordInputRef = useRef<HTMLInputElement>(null);
-  const pdfInputRef = useRef<HTMLInputElement>(null);
   const [isImportingWord, setIsImportingWord] = useState(false);
   const [isImportingPdf, setIsImportingPdf] = useState(false);
   const [isCompressing, setIsCompressing] = useState(false);
@@ -208,25 +207,7 @@ export function PhotoUploader({
     }
   };
 
-  const handlePdfFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
 
-    if (pdfInputRef.current) {
-      pdfInputRef.current.value = '';
-    }
-
-    setIsImportingPdf(true);
-    try {
-      const data = await convertPdfClientSide(file);
-      onPdfImport?.(data);
-    } catch (error) {
-      console.error('Error importing PDF file:', error);
-      alert(error instanceof Error ? error.message : 'Failed to import PDF file. Please try again.');
-    } finally {
-      setIsImportingPdf(false);
-    }
-  };
 
   // Drag-and-drop handlers for the upload zone
   const handleDragOver = useCallback((e: React.DragEvent) => {
@@ -352,26 +333,7 @@ export function PhotoUploader({
           className="hidden"
         />
 
-        <Button
-          onClick={() => pdfInputRef.current?.click()}
-          variant="outline"
-          className="w-full border-red-300 text-red-700 hover:bg-red-50 hover:border-red-400"
-          disabled={isImportingWord || isImportingPdf}
-        >
-          {isImportingPdf ? (
-            <FaSpinner className="mr-2 animate-spin" size={18} />
-          ) : (
-            <FaFilePdf className="mr-2" size={18} />
-          )}
-          {isImportingPdf ? 'Importing...' : 'Import PDF File'}
-        </Button>
-        <input
-          ref={pdfInputRef}
-          type="file"
-          accept=".pdf,application/pdf"
-          onChange={handlePdfFileSelect}
-          className="hidden"
-        />
+
       </div>
 
       {/* Photo List */}
