@@ -340,7 +340,7 @@ export default function Page() {
 
     setIsGenerating(true);
     try {
-      const html2canvas = (await import('html2canvas-pro')).default;
+      const html2canvas = (await import('html2canvas')).default;
       const { jsPDF } = await import('jspdf');
 
       const pageElements = pdfRef.current.querySelectorAll('[data-pdf-page]');
@@ -686,9 +686,17 @@ export default function Page() {
         </div>
       )}
 
-      {/* Hidden off-screen: actual PDF capture element */}
+      {/* Hidden container: rendered at top-left with opacity 0 to ensure browser computes layout for html2canvas */}
       <div
-        style={{ position: 'absolute', left: '-9999px', top: 0 }}
+        style={{
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          width: '794px',
+          zIndex: -9999,
+          opacity: 0,
+          pointerEvents: 'none',
+        }}
         data-pdf-container
       >
         <div
