@@ -17,8 +17,9 @@ import { CSS } from '@dnd-kit/utilities';
 import Image from 'next/image';
 import { useRef, useState, useCallback } from 'react';
 import { Button } from '@/components/ui/button';
-import { FaUpload, FaTrash, FaGripVertical, FaFileWord, FaSpinner, FaCompress } from 'react-icons/fa';
+import { FaUpload, FaTrash, FaGripVertical, FaFileWord, FaSpinner } from 'react-icons/fa';
 import { compressImage } from '@/lib/compressImage';
+import { convertDocxClientSide } from '@/lib/docxParser';
 
 export interface PhotoItem {
   id: string;
@@ -192,20 +193,7 @@ export function PhotoUploader({
 
     setIsImportingWord(true);
     try {
-      const formData = new FormData();
-      formData.append('file', file);
-
-      const response = await fetch('/api/convert-docx', {
-        method: 'POST',
-        body: formData,
-      });
-
-      if (!response.ok) {
-        const err = await response.json();
-        throw new Error(err.error || 'Failed to convert document');
-      }
-
-      const data = await response.json();
+      const data = await convertDocxClientSide(file);
       onWordImport?.(data);
     } catch (error) {
       console.error('Error importing Word file:', error);
@@ -240,18 +228,8 @@ export function PhotoUploader({
         (f) => f.name.endsWith('.docx') || f.name.endsWith('.doc')
       );
       if (docxFile && onWordImport) {
-        // Simulate word import via the API
-        const formData = new FormData();
-        formData.append('file', docxFile);
         setIsImportingWord(true);
-        fetch('/api/convert-docx', {
-          method: 'POST',
-          body: formData,
-        })
-          .then((res) => {
-            if (!res.ok) throw new Error('Failed to convert');
-            return res.json();
-          })
+        convertDocxClientSide(docxFile)
           .then((data) => onWordImport(data))
           .catch((err) => {
             console.error('Error importing Word file:', err);
