@@ -8,11 +8,15 @@ interface PDFPreviewProps {
   companyName: string;
   photos: PhotoItem[];
   details: Record<string, string>;
-  titles?: Record<string, string>;
   layout?: LayoutOption;
   showIndexing?: boolean;
   subtitle?: string;
   startIndex?: number;
+  brightness?: number;
+  headerInside?: boolean;
+  seriesSize?: number;
+  seriesAlign?: 'left' | 'center' | 'right';
+  textSize?: number;
 }
 
 const A4_WIDTH = 794;
@@ -27,7 +31,13 @@ function getLayoutConfig(layout: LayoutOption) {
     case 'desc-large':
       return { imgFlex: '0 0 35%', imgMax: '35%', descFlex: '1', direction: 'row' as const, imgMaxH: '300px' };
     case 'image-only':
-      return { imgFlex: '0 0 100%', imgMax: '100%', descFlex: '1', direction: 'column' as const, imgMaxH: '580px' };
+      return {
+        imgFlex: '0 0 100%',
+        imgMax: '100%',
+        descFlex: '1',
+        direction: 'column' as const,
+        imgMaxH: '260px',
+      };
   }
 }
 
@@ -50,11 +60,15 @@ export function PDFPreview({
   companyName,
   photos,
   details,
-  titles = {},
   layout = 'image-large',
   showIndexing = true,
   subtitle = '',
-  startIndex = 1
+  startIndex = 1,
+  brightness = 100,
+  headerInside = false,
+  seriesSize = 16,
+  seriesAlign = 'left',
+  textSize = 10
 }: PDFPreviewProps) {
   const cfg = getLayoutConfig(layout);
   const currentDate = new Date().toLocaleDateString('en-US', {
@@ -63,8 +77,8 @@ export function PDFPreview({
     day: 'numeric',
   });
 
-  // Group photos: 1 photo per page for image-only layout to prevent overflow, 2 photos for other layouts
-  const photosPerPage = layout === 'image-only' ? 1 : 2;
+  // Group photos: 2 photos per A4 page to prevent overflow and split-image bugs
+  const photosPerPage = 2;
   const pages: PhotoItem[][] = [];
   for (let i = 0; i < photos.length; i += photosPerPage) {
     pages.push(photos.slice(i, i + photosPerPage));
@@ -142,7 +156,6 @@ export function PDFPreview({
         >
           {/* Page Top Section (Header) */}
           <div>
-            {/* Main Header on Page 1 */}
             {pageIndex === 0 && companyName && (
               <div
                 style={{
@@ -240,73 +253,62 @@ export function PDFPreview({
               </div>
             )}
 
-            {/* Photo Entries Grid (arranged vertically) */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+            {/* Photo Entries Grid (arranged vertically and centered vertically on all modes) */}
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '24px',
+                flex: 1,
+                justifyContent: 'center',
+              }}
+            >
               {pagePhotos.map((photo, index) => {
                 const globalIndex = (startIndex - 1) + pageIndex * photosPerPage + index;
-                const title = titles[photo.id] || 'Description';
 
-                return (
-                  <div key={photo.id} style={{ display: 'flex', flexDirection: 'column' }}>
-                    {/* Entry Header */}
+                const headerBlock = showIndexing ? (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: seriesAlign === 'center' ? 'center' : seriesAlign === 'right' ? 'flex-end' : 'flex-start',
+                      marginBottom: headerInside ? '0px' : '10px',
+                      borderBottom: headerInside ? `1px solid ${COLORS.borderLight}` : undefined,
+                      paddingBottom: headerInside ? '8px' : undefined,
+                      width: '100%',
+                    }}
+                  >
                     <div
                       style={{
                         display: 'flex',
                         alignItems: 'center',
-                        gap: '10px',
-                        marginBottom: '10px',
+                        justifyContent: 'center',
+                        backgroundColor: COLORS.primary,
+                        color: COLORS.white,
+                        fontWeight: 800,
+                        fontSize: `${seriesSize}px`,
+                        borderRadius: '6px',
+                        width: `${seriesSize * 2.25}px`,
+                        height: `${seriesSize * 2.25}px`,
+                        flexShrink: 0,
+                        boxShadow: '0 2px 4px rgba(0,0,0,0.1)',
                       }}
                     >
-                      {showIndexing && (
-                        <div
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            backgroundColor: COLORS.primary,
-                            color: COLORS.white,
-                            fontWeight: 800,
-                            fontSize: '16px',
-                            borderRadius: '6px',
-                            width: '36px',
-                            height: '36px',
-                            flexShrink: 0,
-                            boxShadow: '0 2px 4px rgba(0,0,0,0.1)',
-                          }}
-                        >
-                          {String(globalIndex + 1).padStart(2, '0')}
-                        </div>
-                      )}
-                      <div style={{ flex: 1 }}>
-                        <h3
-                          style={{
-                            fontSize: '14px',
-                            fontWeight: 700,
-                            color: COLORS.primary,
-                            margin: 0,
-                            letterSpacing: '0.01em',
-                          }}
-                        >
-                          {title}
-                        </h3>
-                      </div>
-                      <div
-                        style={{
-                          flex: '0 0 60px',
-                          height: '2px',
-                          background: `linear-gradient(90deg, ${COLORS.accent}, transparent)`,
-                          borderRadius: '1px',
-                        }}
-                      />
+                      {String(globalIndex + 1).padStart(2, '0')}
                     </div>
+                  </div>
+                ) : null;
+
+                return (
+                  <div key={photo.id} style={{ display: 'flex', flexDirection: 'column' }}>
+                    {!headerInside && headerBlock}
 
                     {/* Entry Card */}
                     <div
                       style={{
                         display: 'flex',
-                        flexDirection: cfg.direction,
-                        gap: '16px',
-                        alignItems: 'stretch',
+                        flexDirection: 'column',
+                        gap: '12px',
                         border: `1px solid ${COLORS.border}`,
                         borderRadius: '8px',
                         padding: '14px',
@@ -314,181 +316,194 @@ export function PDFPreview({
                         boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
                       }}
                     >
-                      {/* Photo Container */}
-                      <div
-                        style={{
-                          flex: cfg.imgFlex,
-                          maxWidth: cfg.direction === 'row' ? cfg.imgMax : '100%',
-                        }}
-                      >
-                        <div
-                          style={{
-                            borderRadius: '6px',
-                            overflow: 'hidden',
-                            border: `1px solid ${COLORS.border}`,
-                            backgroundColor: '#f0f2f5',
-                            boxShadow: '0 2px 8px rgba(0,0,0,0.06)',
-                          }}
-                        >
-                          <img
-                            src={photo.preview}
-                            alt={`Photo ${globalIndex + 1}`}
-                            loading="lazy"
-                            style={{
-                              display: 'block',
-                              width: '100%',
-                              height: 'auto',
-                              maxHeight: cfg.imgMaxH,
-                              objectFit: 'contain',
-                            }}
-                          />
-                        </div>
-                        <p
-                          style={{
-                            fontSize: '8px',
-                            color: COLORS.textLight,
-                            margin: '5px 0 0 0',
-                            textAlign: 'center',
-                            fontStyle: 'italic',
-                          }}
-                        >
-                          Figure {globalIndex + 1}{title !== 'Description' ? ` — ${title}` : ''}
-                        </p>
-                      </div>
+                      {headerInside && headerBlock}
 
-                      {/* Description Container */}
+                      {/* Card Content Split */}
                       <div
                         style={{
-                          flex: cfg.descFlex,
-                          minWidth: 0,
                           display: 'flex',
-                          flexDirection: 'column',
+                          flexDirection: cfg.direction,
+                          gap: '16px',
+                          alignItems: 'stretch',
                         }}
                       >
+                        {/* Photo Container */}
                         <div
                           style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '6px',
-                            paddingBottom: '6px',
-                            borderBottom: `2px solid ${COLORS.accent}`,
-                            marginBottom: '8px',
+                            flex: cfg.imgFlex,
+                            maxWidth: cfg.direction === 'row' ? cfg.imgMax : '100%',
                           }}
                         >
                           <div
                             style={{
-                              width: '3px',
-                              height: '12px',
-                              backgroundColor: COLORS.accent,
-                              borderRadius: '2px',
-                            }}
-                          />
-                          <span
-                            style={{
-                              fontSize: '9px',
-                              fontWeight: 700,
-                              color: COLORS.primary,
-                              textTransform: 'uppercase',
-                              letterSpacing: '0.06em',
+                              borderRadius: '6px',
+                              overflow: 'hidden',
+                              border: `1px solid ${COLORS.border}`,
+                              backgroundColor: '#f0f2f5',
+                              boxShadow: '0 2px 8px rgba(0,0,0,0.06)',
                             }}
                           >
-                            Details
-                          </span>
+                            <img
+                              src={photo.preview}
+                              alt={`Photo ${globalIndex + 1}`}
+                              loading="lazy"
+                              style={{
+                                display: 'block',
+                                width: '100%',
+                                height: 'auto',
+                                maxHeight: cfg.imgMaxH,
+                                objectFit: 'contain',
+                                filter: brightness !== 100 ? `brightness(${brightness}%)` : undefined,
+                              }}
+                            />
+                          </div>
+                          <p
+                            style={{
+                              fontSize: '8px',
+                              color: COLORS.textLight,
+                              margin: '5px 0 0 0',
+                              textAlign: 'center',
+                              fontStyle: 'italic',
+                            }}
+                          >
+                            Figure {globalIndex + 1}
+                          </p>
                         </div>
 
-                        <style dangerouslySetInnerHTML={{ __html: `
-                          .pdf-preview-desc-${photo.id} ul {
-                            list-style-type: disc !important;
-                            padding-left: 16px !important;
-                            margin: 4px 0 !important;
-                          }
-                          .pdf-preview-desc-${photo.id} ol {
-                            list-style-type: decimal !important;
-                            padding-left: 16px !important;
-                            margin: 4px 0 !important;
-                          }
-                          .pdf-preview-desc-${photo.id} li {
-                            margin-bottom: 2px !important;
-                            display: list-item !important;
-                          }
-                          .pdf-preview-desc-${photo.id} p {
-                            margin: 0 0 6px 0 !important;
-                          }
-                        ` }} />
+                        {/* Description Container */}
                         <div
-                          className={`pdf-preview-desc-${photo.id}`}
                           style={{
-                            fontSize: '10px',
-                            lineHeight: '1.65',
-                            color: COLORS.text,
-                            wordWrap: 'break-word' as const,
-                            overflowWrap: 'break-word' as const,
-                            flex: 1,
+                            flex: cfg.descFlex,
+                            minWidth: 0,
+                            display: 'flex',
+                            flexDirection: 'column',
                           }}
-                          dangerouslySetInnerHTML={{
-                            __html:
-                              details[photo.id] ||
-                              `<p style="color: ${COLORS.textLight}; font-style: italic;">No description added</p>`,
-                          }}
-                        />
+                        >
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '6px',
+                              paddingBottom: '6px',
+                              borderBottom: `2px solid ${COLORS.accent}`,
+                              marginBottom: '8px',
+                            }}
+                          >
+                            <div
+                              style={{
+                                width: '3px',
+                                height: '12px',
+                                backgroundColor: COLORS.accent,
+                                borderRadius: '2px',
+                              }}
+                            />
+                            <span
+                              style={{
+                                fontSize: '9px',
+                                fontWeight: 700,
+                                color: COLORS.primary,
+                                textTransform: 'uppercase',
+                                letterSpacing: '0.06em',
+                              }}
+                            >
+                              Details
+                            </span>
+                          </div>
+
+                          <style dangerouslySetInnerHTML={{ __html: `
+                            .pdf-preview-desc-${photo.id} ul {
+                              list-style-type: disc !important;
+                              padding-left: 16px !important;
+                              margin: 4px 0 !important;
+                            }
+                            .pdf-preview-desc-${photo.id} ol {
+                              list-style-type: decimal !important;
+                              padding-left: 16px !important;
+                              margin: 4px 0 !important;
+                            }
+                            .pdf-preview-desc-${photo.id} li {
+                              margin-bottom: 2px !important;
+                              display: list-item !important;
+                            }
+                            .pdf-preview-desc-${photo.id} p {
+                              margin: 0 0 6px 0 !important;
+                            }
+                          ` }} />
+                          <div
+                            className={`pdf-preview-desc-${photo.id}`}
+                            style={{
+                              fontSize: `${textSize}px`,
+                              lineHeight: '1.65',
+                              color: COLORS.text,
+                              wordWrap: 'break-word' as const,
+                              overflowWrap: 'break-word' as const,
+                              flex: 1,
+                            }}
+                            dangerouslySetInnerHTML={{
+                              __html:
+                                details[photo.id] ||
+                                `<p style="color: ${COLORS.textLight}; font-style: italic;">No description added</p>`,
+                            }}
+                          />
+                        </div>
                       </div>
                     </div>
                   </div>
                 );
               })}
-            </div>
-          </div>
-
-          {/* Page Bottom Section (Footer) */}
-          <div
-            style={{
-              paddingTop: '12px',
-              borderTop: `2px solid ${COLORS.primary}`,
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <div
-                style={{
-                  width: '6px',
-                  height: '6px',
-                  backgroundColor: COLORS.accent,
-                  borderRadius: '50%',
-                }}
-              />
-              <span
-                style={{
-                  fontSize: '9px',
-                  fontWeight: 600,
-                  color: COLORS.primary,
-                  letterSpacing: '0.02em',
-                }}
-              >
-                {companyName || 'Document'}
-              </span>
-            </div>
-
-            <span style={{ fontSize: '8px', color: COLORS.textLight }}>
-              Page {pageIndex + 1} of {pages.length}
-            </span>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <span style={{ fontSize: '8px', color: COLORS.textLight }}>
-                Total: {photos.length} photo{photos.length !== 1 ? 's' : ''}
-              </span>
-              <div
-                style={{
-                  width: '6px',
-                  height: '6px',
-                  backgroundColor: COLORS.accent,
-                  borderRadius: '50%',
-                }}
-              />
-            </div>
           </div>
         </div>
+
+        {/* Page Bottom Section (Footer) */}
+        <div
+          style={{
+            paddingTop: '12px',
+            borderTop: `2px solid ${COLORS.primary}`,
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div
+              style={{
+                width: '6px',
+                height: '6px',
+                backgroundColor: COLORS.accent,
+                borderRadius: '50%',
+              }}
+            />
+            <span
+              style={{
+                fontSize: '9px',
+                fontWeight: 600,
+                color: COLORS.primary,
+                letterSpacing: '0.02em',
+              }}
+            >
+              {companyName || 'Document'}
+            </span>
+          </div>
+
+          <span style={{ fontSize: '8px', color: COLORS.textLight }}>
+            Page {pageIndex + 1} of {pages.length}
+          </span>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <span style={{ fontSize: '8px', color: COLORS.textLight }}>
+              Total: {photos.length} photo{photos.length !== 1 ? 's' : ''}
+            </span>
+            <div
+              style={{
+                width: '6px',
+                height: '6px',
+                backgroundColor: COLORS.accent,
+                borderRadius: '50%',
+              }}
+            />
+          </div>
+        </div>
+      </div>
       ))}
     </div>
   );

@@ -9,9 +9,13 @@ export interface SavedState {
   layout: string;
   showIndexing: boolean;
   details: Record<string, string>;
-  titles: Record<string, string>;
   photoIds: string[];
   startIndex?: number;
+  brightness?: number;
+  headerInside?: boolean;
+  seriesSize?: number;
+  seriesAlign?: 'left' | 'center' | 'right';
+  textSize?: number;
 }
 
 export interface SavedPhoto {

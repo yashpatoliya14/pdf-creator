@@ -23,13 +23,17 @@ export default function Page() {
   const [photos, setPhotos] = useState<PhotoItem[]>([]);
   const [selectedPhotoId, setSelectedPhotoId] = useState<string>();
   const [details, setDetails] = useState<Record<string, string>>({});
-  const [titles, setTitles] = useState<Record<string, string>>({});
   const [layout, setLayout] = useState<LayoutOption>('image-large');
   const [showPreview, setShowPreview] = useState(true);
   const [showIndexing, setShowIndexing] = useState(true);
   const [startIndex, setStartIndex] = useState<number>(1);
   const [isFullscreenPreview, setIsFullscreenPreview] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [brightness, setBrightness] = useState<number>(100);
+  const [headerInside, setHeaderInside] = useState(false);
+  const [seriesSize, setSeriesSize] = useState(16);
+  const [seriesAlign, setSeriesAlign] = useState<'left' | 'center' | 'right'>('left');
+  const [textSize, setTextSize] = useState(10);
   const pdfRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<boolean>(false);
 
@@ -72,7 +76,11 @@ export default function Page() {
         setShowIndexing(saved.showIndexing !== false);
         setStartIndex(saved.startIndex ?? 1);
         setDetails(saved.details || {});
-        setTitles(saved.titles || {});
+        setBrightness(saved.brightness ?? 100);
+        setHeaderInside(saved.headerInside === true);
+        setSeriesSize(saved.seriesSize ?? 16);
+        setSeriesAlign(saved.seriesAlign || 'left');
+        setTextSize(saved.textSize ?? 10);
         
         // Reconstruct Photos by loading each one individually from the separate store
         if (saved.photoIds && saved.photoIds.length > 0) {
@@ -108,14 +116,18 @@ export default function Page() {
         layout,
         showIndexing,
         details,
-        titles,
         photoIds: photos.map(p => p.id),
-        startIndex
+        startIndex,
+        brightness,
+        headerInside,
+        seriesSize,
+        seriesAlign,
+        textSize
       });
     }, 1000); // 1s debounce
 
     return () => clearTimeout(timer);
-  }, [companyName, subtitle, photos, details, titles, layout, showIndexing, startIndex]);
+  }, [companyName, subtitle, photos, details, layout, showIndexing, startIndex, brightness, headerInside, seriesSize, seriesAlign, textSize]);
 
   const handleReset = async () => {
     if (confirm('Are you sure you want to clear all data and start fresh?')) {
@@ -124,9 +136,13 @@ export default function Page() {
       setSubtitle('');
       setPhotos([]);
       setDetails({});
-      setTitles({});
       setSelectedPhotoId(undefined);
       setStartIndex(1);
+      setBrightness(100);
+      setHeaderInside(false);
+      setSeriesSize(16);
+      setSeriesAlign('left');
+      setTextSize(10);
     }
   };
 
@@ -139,33 +155,19 @@ export default function Page() {
     }
   };
 
-  const handleTitleChange = (value: string) => {
-    if (selectedPhotoId) {
-      setTitles((prev) => ({
-        ...prev,
-        [selectedPhotoId]: value,
-      }));
-    }
-  };
-
   // Handler for Word file import
   const handleWordImport = useCallback(
     (data: { html: string; images: { id: string; dataUrl: string }[]; fileName: string }) => {
       const { html, images, fileName } = data;
 
       if (images.length > 0) {
-        // Create a PhotoItem for each extracted image
-        // Split the HTML content among the images
         const newPhotos: PhotoItem[] = [];
         const newDetails: Record<string, string> = {};
-        const newTitles: Record<string, string> = {};
 
-        // Parse HTML to find text between images
         const parser = new DOMParser();
         const doc = parser.parseFromString(html, 'text/html');
         const body = doc.body;
 
-        // Walk through the document and collect sections
         type Section = { text: string; imageDataUrl?: string };
         const sections: Section[] = [];
         let currentText = '';
@@ -174,18 +176,15 @@ export default function Page() {
           if (node.nodeName === 'IMG') {
             const imgEl = node as HTMLImageElement;
             const src = imgEl.getAttribute('src') || '';
-            // Push any accumulated text as part of this image section
             sections.push({ text: currentText.trim(), imageDataUrl: src });
             currentText = '';
           } else if (node.nodeType === Node.TEXT_NODE) {
             currentText += node.textContent || '';
           } else if (node.nodeType === Node.ELEMENT_NODE) {
             const el = node as HTMLElement;
-            // Get outer HTML for non-img elements
             if (el.children.length === 0 && !el.querySelector('img')) {
               currentText += el.outerHTML;
             } else {
-              // Has children, recurse
               for (const child of Array.from(el.childNodes)) {
                 processNode(child);
               }
@@ -197,22 +196,18 @@ export default function Page() {
           processNode(child);
         }
 
-        // If there's remaining text without an image, add it as the last section
         if (currentText.trim()) {
           sections.push({ text: currentText.trim() });
         }
 
-        // Create photo entries for sections with images
         const imageSections = sections.filter((s) => s.imageDataUrl);
         const textOnlySections = sections.filter((s) => !s.imageDataUrl && s.text);
 
         if (imageSections.length > 0) {
           imageSections.forEach((section, idx) => {
             const id = `word-${Date.now()}-${idx}`;
-            // Convert data URL to a File/Blob for consistency
             const dataUrl = section.imageDataUrl!;
 
-            // Create a minimal File from data URL
             const byteString = atob(dataUrl.split(',')[1] || '');
             const mimeMatch = dataUrl.match(/data:([^;]+);/);
             const mimeType = mimeMatch ? mimeMatch[1] : 'image/png';
@@ -232,21 +227,15 @@ export default function Page() {
               preview: dataUrl,
             });
 
-            // Assign description text to this image
             let descriptionHtml = section.text || '';
-
-            // For the first image, also prepend any text-only sections that came before all images
             if (idx === 0 && textOnlySections.length > 0) {
               const preText = textOnlySections.map((s) => s.text).join('');
               descriptionHtml = preText + (descriptionHtml ? '<br/>' + descriptionHtml : '');
             }
 
             newDetails[id] = descriptionHtml || '';
-            newTitles[id] = `${fileName} — Image ${idx + 1}`;
           });
         } else {
-          // No images found in the document, but we have images array from mammoth
-          // Use the mammoth-extracted images directly
           images.forEach((img, idx) => {
             const id = img.id;
             const dataUrl = img.dataUrl;
@@ -270,38 +259,28 @@ export default function Page() {
               preview: dataUrl,
             });
 
-            // Distribute text evenly or put all in first
             newDetails[id] = idx === 0 ? html : '';
-            newTitles[id] = `${fileName} — Image ${idx + 1}`;
           });
         }
 
         setPhotos((prev) => {
           const next = [...prev, ...newPhotos];
-          // Write the new photos to IDB key-by-key in background
           newPhotos.forEach(p => {
             savePhotoToDB({ id: p.id, file: p.file, name: p.file.name, type: p.file.type });
           });
           return next;
         });
         setDetails((prev) => ({ ...prev, ...newDetails }));
-        setTitles((prev) => ({ ...prev, ...newTitles }));
 
-        // Select the first new photo
         if (newPhotos.length > 0) {
           setSelectedPhotoId(newPhotos[0].id);
         }
       } else {
-        // No images in the Word doc — create a single text-only entry
-        // with a placeholder image
         const id = `word-text-${Date.now()}`;
-
-        // Create a small placeholder image (1x1 transparent PNG)
         const canvas = document.createElement('canvas');
         canvas.width = 400;
         canvas.height = 300;
         const ctx = canvas.getContext('2d')!;
-        // Draw a nice placeholder
         ctx.fillStyle = '#f3f4f6';
         ctx.fillRect(0, 0, 400, 300);
         ctx.fillStyle = '#9ca3af';
@@ -330,7 +309,6 @@ export default function Page() {
           return next;
         });
         setDetails((prev) => ({ ...prev, [id]: html }));
-        setTitles((prev) => ({ ...prev, [id]: fileName }));
         setSelectedPhotoId(id);
       }
     },
@@ -568,6 +546,89 @@ export default function Page() {
                 </div>
               )}
             </div>
+
+            {/* Series Inside Card Checkbox */}
+            <div className="flex items-center gap-4 h-[38px] pb-1">
+              <label className="inline-flex items-center cursor-pointer gap-2 select-none">
+                <input
+                  type="checkbox"
+                  checked={headerInside}
+                  onChange={(e) => setHeaderInside(e.target.checked)}
+                  className="w-4 h-4 rounded text-blue-600 border-gray-300 focus:ring-blue-500 cursor-pointer"
+                />
+                <span className="text-sm font-medium text-gray-700">Series Inside Card</span>
+              </label>
+            </div>
+
+            {/* Series Badge Alignment */}
+            <div className="min-w-[120px]">
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                Series Align
+              </label>
+              <select
+                value={seriesAlign}
+                onChange={(e) => setSeriesAlign(e.target.value as 'left' | 'center' | 'right')}
+                className="w-full h-[38px] px-3 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
+              >
+                <option value="left">Left</option>
+                <option value="center">Center</option>
+                <option value="right">Right</option>
+              </select>
+            </div>
+
+            {/* Photo Brightness Slider */}
+            <div className="min-w-[150px]">
+              <label className="block text-sm font-medium text-gray-700 mb-2 flex justify-between">
+                <span>Photo Brightness</span>
+                <span className="font-bold text-blue-600">{brightness}%</span>
+              </label>
+              <div className="flex items-center gap-3 h-[38px]">
+                <input
+                  type="range"
+                  min="50"
+                  max="250"
+                  value={brightness}
+                  onChange={(e) => setBrightness(Number(e.target.value))}
+                  className="w-full h-1.5 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-blue-600 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {/* Series Number Font Size Slider */}
+            <div className="min-w-[130px]">
+              <label className="block text-sm font-medium text-gray-700 mb-2 flex justify-between">
+                <span>Series Size</span>
+                <span className="font-bold text-blue-600">{seriesSize}px</span>
+              </label>
+              <div className="flex items-center gap-3 h-[38px]">
+                <input
+                  type="range"
+                  min="10"
+                  max="24"
+                  value={seriesSize}
+                  onChange={(e) => setSeriesSize(Number(e.target.value))}
+                  className="w-full h-1.5 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-blue-600 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {/* Description Text Size Slider */}
+            <div className="min-w-[130px]">
+              <label className="block text-sm font-medium text-gray-700 mb-2 flex justify-between">
+                <span>Desc Size</span>
+                <span className="font-bold text-blue-600">{textSize}px</span>
+              </label>
+              <div className="flex items-center gap-3 h-[38px]">
+                <input
+                  type="range"
+                  min="8"
+                  max="18"
+                  value={textSize}
+                  onChange={(e) => setTextSize(Number(e.target.value))}
+                  className="w-full h-1.5 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-blue-600 focus:outline-none"
+                />
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -600,20 +661,6 @@ export default function Page() {
 
               {selectedPhoto ? (
                 <div className="flex flex-col gap-4 flex-1 min-h-0">
-                  {/* Editable title */}
-                  <div className="flex-shrink-0">
-                    <label className="block text-xs font-medium text-gray-500 mb-1">
-                      Description Title
-                    </label>
-                    <Input
-                      type="text"
-                      value={titles[selectedPhotoId!] || ''}
-                      onChange={(e) => handleTitleChange(e.target.value)}
-                      placeholder="e.g. Description, Notes, Findings..."
-                      className="text-sm"
-                    />
-                  </div>
-
                   {/* Rich text editor */}
                   <div className="flex-1 min-h-0 flex flex-col">
                     <label className="block text-xs font-medium text-gray-500 mb-1">
@@ -682,11 +729,15 @@ export default function Page() {
                       companyName={companyName}
                       photos={photos.slice(0, 4)}
                       details={details}
-                      titles={titles}
                       layout={layout}
                       showIndexing={showIndexing}
                       startIndex={startIndex}
                       subtitle={subtitle}
+                      brightness={brightness}
+                      headerInside={headerInside}
+                      seriesSize={seriesSize}
+                      seriesAlign={seriesAlign}
+                      textSize={textSize}
                     />
                   </div>
                 </div>
@@ -737,11 +788,15 @@ export default function Page() {
                   companyName={companyName}
                   photos={photos}
                   details={details}
-                  titles={titles}
                   layout={layout}
                   showIndexing={showIndexing}
                   startIndex={startIndex}
                   subtitle={subtitle}
+                  brightness={brightness}
+                  headerInside={headerInside}
+                  seriesSize={seriesSize}
+                  seriesAlign={seriesAlign}
+                  textSize={textSize}
                 />
               </div>
             </div>
@@ -770,11 +825,15 @@ export default function Page() {
             companyName={companyName}
             photos={photos}
             details={details}
-            titles={titles}
             layout={layout}
             showIndexing={showIndexing}
             startIndex={startIndex}
             subtitle={subtitle}
+            brightness={brightness}
+            headerInside={headerInside}
+            seriesSize={seriesSize}
+            seriesAlign={seriesAlign}
+            textSize={textSize}
           />
         </div>
       </div>

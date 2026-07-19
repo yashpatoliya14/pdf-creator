@@ -38,7 +38,7 @@ export function RichTextEditor({
 
   return (
     <div className="flex flex-col gap-3 h-full">
-      <div className="flex flex-wrap gap-2 p-2 bg-gray-100 rounded-lg border border-gray-200">
+      <div className="flex flex-wrap gap-2 p-2 bg-gray-100 rounded-lg border border-gray-200 animate-fadeIn animate-duration-300">
         <Button
           variant={editor.isActive('bold') ? 'default' : 'outline'}
           size="sm"
@@ -94,7 +94,7 @@ export function RichTextEditor({
         </Button>
       </div>
 
-      <div className="flex-1 border border-gray-200 rounded-lg overflow-hidden bg-white">
+      <div className="flex-1 border border-gray-200 rounded-lg overflow-hidden bg-white shadow-inner">
         <EditorContent
           editor={editor}
           className="h-full prose prose-sm max-w-none p-4 overflow-y-auto"
